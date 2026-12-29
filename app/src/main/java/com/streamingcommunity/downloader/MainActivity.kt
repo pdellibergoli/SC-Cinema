@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
                 val searchResults by viewModel.searchResults.collectAsState()
                 val exploreError by viewModel.exploreError.collectAsState()
                 val pendingDomainCandidate by viewModel.pendingDomainCandidate.collectAsState()
+                val lastDomainCheckResult by viewModel.lastDomainCheckResult.collectAsState()
                 val detailState by viewModel.detailState.collectAsState()
                 val streamingState by viewModel.streamingState.collectAsState()
                 val downloadJobs by viewModel.downloadJobsState.collectAsState()
@@ -421,6 +422,7 @@ class MainActivity : ComponentActivity() {
                             4 -> SettingsScreen(
                                 settings = settings,
                                 isCheckingDomain = isCheckingDomain,
+                                lastDomainCheckResult = lastDomainCheckResult,
                                 isCheckingAppUpdate = isCheckingAppUpdate,
                                 availableUpdate = availableUpdate,
                                 onSaveScDomain = viewModel::saveAndVerifyStreamingCommunityDomain,
@@ -460,7 +462,8 @@ class MainActivity : ComponentActivity() {
                                 onStreamEpisode = viewModel::streamEpisodeFromDetail,
                                 onDownloadEpisode = viewModel::downloadEpisodeFromDetail,
                                 onDownloadWholeSeason = viewModel::downloadWholeSeasonFromDetail,
-                                onFollowSeries = viewModel::followSeriesFromDetail
+                                onFollowSeries = viewModel::followSeriesFromDetail,
+                                onOpenRelatedTitle = viewModel::openTitleDetail
                             )
                         }
 

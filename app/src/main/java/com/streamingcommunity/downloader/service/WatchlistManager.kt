@@ -36,7 +36,13 @@ class WatchlistManager(
     private suspend fun enumerateCurrentEpisodes(watch: WatchEntity): List<Pair<String, EpisodeInfo>> {
         val settings = settingsRepository.getSettings()
         return if (watch.mediaType == "anime" || watch.source == MediaSource.ANIME_UNITY.id) {
+            val audioLangs = watch.audioLanguagesCsv.split(",")
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
             val eps = AnimeUnityClient.getEpisodes(watch.externalId, settings.animeUnityDomain)
+                .filter { ep ->
+                    audioLangs.isEmpty() || ep.videos.isEmpty() || AnimeUnityClient.offers(ep, audioLangs)
+                }
             eps.map { ep -> Pair(episodeKey("anime", 1, ep.number), ep) }
         } else {
             val domain = settings.domain

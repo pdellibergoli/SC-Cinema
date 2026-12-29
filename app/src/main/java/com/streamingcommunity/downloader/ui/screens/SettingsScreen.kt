@@ -44,14 +44,20 @@ import androidx.compose.ui.unit.dp
 import com.streamingcommunity.downloader.BuildConfig
 import com.streamingcommunity.downloader.core.model.AppSettings
 import com.streamingcommunity.downloader.core.model.AppUpdateInfo
+import com.streamingcommunity.downloader.core.model.DomainCheckResult
 import com.streamingcommunity.downloader.core.naming.NamingEngine
+import com.streamingcommunity.downloader.core.network.DomainRecoveryManager
 import com.streamingcommunity.downloader.ui.theme.AccentCyan
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     isCheckingDomain: Boolean,
+    lastDomainCheckResult: DomainCheckResult? = null,
     isCheckingAppUpdate: Boolean,
     availableUpdate: AppUpdateInfo?,
     onSaveScDomain: (String) -> Unit,
@@ -259,6 +265,20 @@ fun SettingsScreen(
                         }
                     }
 
+                    if (lastDomainCheckResult != null && lastDomainCheckResult.checked) {
+                        val (summary, isError) = DomainRecoveryManager.formatCheckSummary(lastDomainCheckResult)
+                        val timeStr = remember(lastDomainCheckResult.checkedAtMs) {
+                            SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                                .format(Date(lastDomainCheckResult.checkedAtMs))
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Ultimo controllo ($timeStr): $summary",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -308,7 +328,8 @@ fun SettingsScreen(
                         value = auDomainInput,
                         onValueChange = { auDomainInput = it },
                         label = { Text("Host AnimeUnity") },
-                        placeholder = { Text("www.animeunity.co") },
+                        placeholder = { Text("animeunity.cx") },
+                        supportingText = { Text("Predefinito: animeunity.cx (lascia vuoto per ripristinare)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -368,6 +389,48 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.subtitleMode == key,
                                 onClick = { onUpdateSettings { it.copy(subtitleMode = key) } },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Lingue Audio Predefinite", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("ita" to "ITA", "eng" to "ENG", "jpn" to "JPN").forEach { (code, label) ->
+                            val selected = code in settings.defaultAudioLanguages
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateSettings { cur ->
+                                        val next = cur.defaultAudioLanguages.toMutableList()
+                                        if (code in next) {
+                                            if (next.size > 1) next.remove(code)
+                                        } else {
+                                            next.add(code)
+                                        }
+                                        cur.copy(defaultAudioLanguages = next)
+                                    }
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Lingue Sottotitoli Predefinite", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("ita" to "ITA", "eng" to "ENG").forEach { (code, label) ->
+                            val selected = code in settings.defaultSubtitleLanguages
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateSettings { cur ->
+                                        val next = cur.defaultSubtitleLanguages.toMutableList()
+                                        if (code in next) next.remove(code) else next.add(code)
+                                        cur.copy(defaultSubtitleLanguages = next)
+                                    }
+                                },
                                 label = { Text(label) }
                             )
                         }

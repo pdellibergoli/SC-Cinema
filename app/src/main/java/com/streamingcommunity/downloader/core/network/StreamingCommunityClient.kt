@@ -302,7 +302,7 @@ object StreamingCommunityClient {
                 val sObj = el as? JsonObject ?: continue
                 val num = sObj["number"]?.jsonPrimitive?.intOrNull
                     ?: sObj["number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-                if (num != null && num > 0) {
+                if (num != null && num >= 0) {
                     numbers.add(num)
                 }
             }

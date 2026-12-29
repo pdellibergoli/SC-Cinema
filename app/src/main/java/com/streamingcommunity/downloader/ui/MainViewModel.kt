@@ -9,6 +9,7 @@ import com.streamingcommunity.downloader.core.model.AppSettings
 import com.streamingcommunity.downloader.core.model.AppUpdateInfo
 import com.streamingcommunity.downloader.core.model.AvailableTracks
 import com.streamingcommunity.downloader.core.model.DomainCandidate
+import com.streamingcommunity.downloader.core.model.DomainCheckResult
 import com.streamingcommunity.downloader.core.model.EpisodeInfo
 import com.streamingcommunity.downloader.core.model.MediaSource
 import com.streamingcommunity.downloader.core.model.MediaTitle
@@ -62,6 +63,7 @@ data class TitleDetailUiState(
     val selectedSeason: Int = 1,
     val isLoadingEpisodes: Boolean = false,
     val episodes: List<EpisodeInfo> = emptyList(),
+    val relatedTitles: List<MediaTitle> = emptyList(),
     val errorMessage: String? = null
 )
 
@@ -116,6 +118,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val pendingDomainCandidate: StateFlow<DomainCandidate?> = DomainRecoveryManager.pendingCandidate
+    val lastDomainCheckResult: StateFlow<DomainCheckResult?> = DomainRecoveryManager.lastCheckResult
 
     private val _selectedSource = MutableStateFlow(MediaSource.STREAMING_COMMUNITY)
     val selectedSource: StateFlow<MediaSource> = _selectedSource.asStateFlow()
@@ -347,23 +350,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         openTitleDetail(mediaTitle)
     }
 
+    private fun pickDefaultAudio(
+        available: List<String>,
+        preferred: List<String>,
+        existingSelection: Set<String>? = null
+    ): Set<String> {
+        val availLower = available.map { it.lowercase() }
+        val existingValid = existingSelection?.filter { it.lowercase() in availLower }?.toSet()
+        if (!existingValid.isNullOrEmpty()) return existingValid
+        val matched = preferred.map { it.lowercase() }.filter { it in availLower }.toSet()
+        if (matched.isNotEmpty()) return matched
+        return setOf(available.firstOrNull() ?: preferred.firstOrNull() ?: "ita")
+    }
+
+    private fun pickDefaultSubtitles(
+        available: List<String>,
+        preferred: List<String>,
+        existingSelection: Set<String>? = null
+    ): Set<String> {
+        if (available.isEmpty()) return emptySet()
+        val availLower = available.map { it.lowercase() }.toSet()
+        if (!existingSelection.isNullOrEmpty()) {
+            val existingValid = existingSelection.filter { it.lowercase() in availLower }.toSet()
+            if (existingValid.isNotEmpty()) return existingValid
+        }
+        return preferred.map { it.lowercase() }.filter { it in availLower }.toSet()
+    }
+
     fun openTitleDetail(title: MediaTitle) {
         val existingWatch = watchesState.value.firstOrNull {
             it.source == title.source.id && it.externalId == title.id
         }
-        val initialAudio = existingWatch?.audioLanguagesCsv
+        val watchAudio = existingWatch?.audioLanguagesCsv
             ?.split(",")
-            ?.map { it.trim() }
+            ?.map { it.trim().lowercase() }
             ?.filter { it.isNotEmpty() }
             ?.toSet()
             ?.takeIf { it.isNotEmpty() }
-            ?: setOf("ita")
-        val initialSubs = existingWatch?.subtitleLanguagesCsv
+        val watchSubs = existingWatch?.subtitleLanguagesCsv
             ?.split(",")
-            ?.map { it.trim() }
+            ?.map { it.trim().lowercase() }
             ?.filter { it.isNotEmpty() }
             ?.toSet()
-            ?: emptySet()
+
+        val currentSettings = settingsState.value
+        val initialAudio = watchAudio ?: currentSettings.defaultAudioLanguages.toSet().ifEmpty { setOf("ita") }
+        val initialSubs = watchSubs ?: currentSettings.defaultSubtitleLanguages.toSet()
 
         _detailState.value = TitleDetailUiState(
             title = title,
@@ -376,56 +408,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val settings = settingsRepository.getSettings()
             if (title.source == MediaSource.ANIME_UNITY) {
-                // If opened from Watchlist, plot/backdrop might be absent; try enriching via search by name
-                val enrichedTitle = if (title.plot.isNullOrBlank()) {
-                    runCatching {
-                        AnimeUnityClient.search(title.name, settings.animeUnityDomain)
-                            .firstOrNull { it.id == title.id }
-                    }.getOrNull() ?: title
-                } else {
-                    title
-                }
+                val (enrichedTitle, related) = runCatching {
+                    AnimeUnityClient.getTitle(title.id, settings.animeUnityDomain)
+                }.getOrNull() ?: Pair(title, emptyList())
+
+                val mergedTitle = enrichedTitle.copy(
+                    poster = enrichedTitle.poster ?: title.poster,
+                    backdrop = enrichedTitle.backdrop ?: title.backdrop
+                )
 
                 val meta = TitleMetadata(
                     source = "animeunity",
-                    plot = enrichedTitle.plot,
-                    genres = enrichedTitle.genres,
-                    rating = enrichedTitle.score,
-                    backdrop = enrichedTitle.backdrop,
-                    name = enrichedTitle.name.ifBlank { title.name },
-                    poster = enrichedTitle.poster ?: title.poster,
-                    type = enrichedTitle.mediaType.ifEmpty { "TV" },
-                    originalName = enrichedTitle.originalName.ifEmpty { null },
-                    status = enrichedTitle.status.ifEmpty { null },
-                    year = enrichedTitle.year
+                    plot = mergedTitle.plot,
+                    genres = mergedTitle.genres,
+                    rating = mergedTitle.score,
+                    backdrop = mergedTitle.backdrop,
+                    name = mergedTitle.name.ifBlank { title.name },
+                    poster = mergedTitle.poster,
+                    type = mergedTitle.mediaType.ifEmpty { "tv" },
+                    originalName = mergedTitle.originalName.ifEmpty { null },
+                    status = mergedTitle.status.ifEmpty { null },
+                    year = mergedTitle.year
                 )
                 _detailState.value = _detailState.value?.copy(
-                    title = enrichedTitle.copy(poster = enrichedTitle.poster ?: title.poster),
+                    title = mergedTitle,
                     isLoadingMetadata = false,
-                    metadata = meta
+                    metadata = meta,
+                    relatedTitles = related
                 )
 
                 try {
-                    val eps = AnimeUnityClient.getEpisodes(title.id, settings.animeUnityDomain)
-                    val tracks = if (eps.isNotEmpty()) {
-                        runCatching {
-                            AnimeUnityClient.getEpisodeLanguages(
-                                episodeId = eps.first().id,
-                                host = settings.animeUnityDomain,
-                                videoHostOverride = settings.videoHost
-                            )
-                        }.getOrDefault(AvailableTracks(audio = if (enrichedTitle.dubbed) listOf("ita") else listOf("jpn")))
-                    } else {
-                        AvailableTracks(audio = if (enrichedTitle.dubbed) listOf("ita") else listOf("jpn"))
-                    }
-
-                    val defaultAudio = tracks.audio.firstOrNull() ?: if (enrichedTitle.dubbed) "ita" else "jpn"
-                    val currentAudio = _detailState.value?.selectedAudioLanguages?.takeIf { it.isNotEmpty() }
+                    val eps = AnimeUnityClient.getEpisodes(mergedTitle.id, settings.animeUnityDomain)
+                    val tracks = AnimeUnityClient.collectAvailableLanguages(mergedTitle, eps)
+                    val selectedAudio = pickDefaultAudio(
+                        available = tracks.audio,
+                        preferred = settings.defaultAudioLanguages,
+                        existingSelection = watchAudio
+                    )
                     _detailState.value = _detailState.value?.copy(
                         isLoadingEpisodes = false,
                         episodes = eps,
                         availableTracks = tracks,
-                        selectedAudioLanguages = currentAudio ?: setOf(defaultAudio)
+                        selectedAudioLanguages = selectedAudio,
+                        selectedSubtitleLanguages = emptySet()
                     )
                 } catch (e: Exception) {
                     _detailState.value = _detailState.value?.copy(
@@ -461,7 +486,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     } else emptyList()
 
-                    val firstSeason = seasons.firstOrNull() ?: 1
+                    // Open on the first normal season (> 0), keeping Season 0 (Speciali) selectable
+                    val firstSeason = seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull() ?: 1
                     _detailState.value = _detailState.value?.copy(
                         isLoadingMetadata = false,
                         metadata = meta,
@@ -475,11 +501,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val tracks = runCatching {
                             StreamingCommunityClient.getFilmLanguages(numericId, domain, settings.videoHost)
                         }.getOrDefault(AvailableTracks(audio = listOf("ita")))
-                        val defaultAudio = tracks.audio.firstOrNull() ?: "ita"
                         _detailState.value = _detailState.value?.copy(
                             isLoadingEpisodes = false,
                             availableTracks = tracks,
-                            selectedAudioLanguages = setOf(defaultAudio)
+                            selectedAudioLanguages = pickDefaultAudio(
+                                available = tracks.audio,
+                                preferred = settings.defaultAudioLanguages,
+                                existingSelection = watchAudio
+                            ),
+                            selectedSubtitleLanguages = pickDefaultSubtitles(
+                                available = tracks.subtitles,
+                                preferred = settings.defaultSubtitleLanguages,
+                                existingSelection = watchSubs
+                            )
                         )
                     }
                 } catch (e: Exception) {
@@ -544,13 +578,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AvailableTracks(audio = listOf("ita"))
             }
 
-            val defaultAudio = tracks.audio.firstOrNull() ?: "ita"
-            _detailState.value = _detailState.value?.copy(
+            val currentDetail = _detailState.value
+            _detailState.value = currentDetail?.copy(
                 isLoadingEpisodes = false,
                 episodes = eps,
                 availableTracks = tracks,
-                selectedAudioLanguages = _detailState.value?.selectedAudioLanguages?.takeIf { it.isNotEmpty() }
-                    ?: setOf(defaultAudio)
+                selectedAudioLanguages = pickDefaultAudio(
+                    available = tracks.audio,
+                    preferred = settings.defaultAudioLanguages,
+                    existingSelection = currentDetail.selectedAudioLanguages
+                ),
+                selectedSubtitleLanguages = pickDefaultSubtitles(
+                    available = tracks.subtitles,
+                    preferred = settings.defaultSubtitleLanguages,
+                    existingSelection = currentDetail.selectedSubtitleLanguages
+                )
             )
         } catch (e: Exception) {
             _detailState.value = _detailState.value?.copy(
@@ -746,8 +788,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     state.title.source == MediaSource.ANIME_UNITY -> {
                         val ep = state.currentEpisode
                             ?: throw RuntimeException("Episodio anime non selezionato")
+                        val audioPref = listOfNotNull(state.preferredAudioLang?.takeIf { it.isNotBlank() })
+                            .ifEmpty { settings.defaultAudioLanguages }
                         AnimeUnityClient.resolveAnimeEpisodeStream(
-                            episodeId = ep.id,
+                            animeId = state.title.id,
+                            episode = ep,
+                            audioLanguages = audioPref,
                             host = settings.animeUnityDomain,
                             videoHostOverride = settings.videoHost
                         )
@@ -812,10 +858,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audioLanguages = detail.selectedAudioLanguages.toList(),
                 subtitleLanguages = detail.selectedSubtitleLanguages.toList()
             )
-            if (jobId == -1L) {
-                showMessage("«${detail.title.name}» è già nella lista download")
-            } else {
-                showMessage("«${detail.title.name}» aggiunto alla coda di download")
+            when (jobId) {
+                -1L -> showMessage("«${detail.title.name}» è già nella lista download")
+                -2L -> showMessage("«${detail.title.name}» è già presente nella libreria locale")
+                else -> showMessage("«${detail.title.name}» aggiunto alla coda di download")
             }
         }
     }
@@ -1000,20 +1046,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     force = true,
                     onSaveDomain = { settingsRepository.updateDomain(it) }
                 )
-                when {
-                    res.applied && res.candidate != null -> {
-                        showMessage("Nuovo dominio applicato: ${res.candidate}")
-                        loadHomeShelves()
-                    }
-                    res.candidate != null -> {
-                        showMessage("Trovato nuovo dominio candidato: ${res.candidate}")
-                    }
-                    res.currentOk -> {
-                        showMessage("Il dominio attuale (${res.current}) funziona regolarmente")
-                    }
-                    else -> {
-                        showMessage("Nessun nuovo dominio valido trovato")
-                    }
+                val (summary, _) = DomainRecoveryManager.formatCheckSummary(res)
+                showMessage(summary)
+                if (res.applied && res.candidate != null) {
+                    loadHomeShelves()
                 }
             } catch (e: Exception) {
                 showMessage("Errore ricerca dominio: ${e.message}")
@@ -1066,10 +1102,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveAndVerifyAnimeUnityDomain(rawHost: String) {
         viewModelScope.launch {
             try {
-                val host = VixcloudParser.normalizeHost(rawHost)
+                val trimmed = rawHost.trim()
+                val host = if (trimmed.isEmpty()) {
+                    AnimeUnityClient.DEFAULT_HOST
+                } else {
+                    VixcloudParser.normalizeHost(trimmed)
+                }
                 AnimeUnityClient.verifyAnimeUnity(host)
                 settingsRepository.updateAnimeUnityDomain(host)
-                AnimeUnityClient.forgetCsrf()
+                AnimeUnityClient.clearCaches()
                 showMessage("Dominio AnimeUnity salvato ($host)")
                 if (_selectedSource.value == MediaSource.ANIME_UNITY) {
                     loadHomeShelves()

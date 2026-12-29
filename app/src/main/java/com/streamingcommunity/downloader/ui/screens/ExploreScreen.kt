@@ -244,9 +244,11 @@ fun ExploreScreen(
                 val animeFilters = listOf(
                     null to "Tutti",
                     "tv" to "TV",
+                    "tv_short" to "TV Short",
                     "movie" to "Movie",
                     "ova" to "OVA",
-                    "ona" to "ONA"
+                    "ona" to "ONA",
+                    "special" to "Special"
                 )
                 items(animeFilters) { (key, label) ->
                     FilterChip(

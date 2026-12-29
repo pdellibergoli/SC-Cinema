@@ -79,12 +79,32 @@ class DownloadManagerService(
     suspend fun enqueueFilm(
         title: MediaTitle,
         audioLanguages: List<String> = listOf("ita"),
-        subtitleLanguages: List<String> = emptyList()
+        subtitleLanguages: List<String> = emptyList(),
+        forceOverwrite: Boolean = false
     ): Long {
         val existingJobs = dao.getJobsForTitle(title.source.id, title.id)
             .filter { it.mediaType == "movie" }
         if (existingJobs.any { isJobActiveOrCompleted(it) }) {
             return -1L
+        }
+        if (!forceOverwrite) {
+            val settings = settingsRepository.getSettings()
+            val rootDir = getMediaRootDir().absolutePath
+            val existsOnDisk = listOf("mp4", "mkv").any { ext ->
+                val f = File(
+                    NamingEngine.filmPath(
+                        rootDir = rootDir,
+                        title = title.name,
+                        year = title.year,
+                        templates = settings.namingTemplates,
+                        container = ext
+                    )
+                )
+                f.exists() && f.length() > 0L
+            }
+            if (existsOnDisk) {
+                return -2L
+            }
         }
         existingJobs.forEach { dao.deleteById(it.id) }
 
@@ -466,8 +486,16 @@ class DownloadManagerService(
                     "anime" -> {
                         val epId = job.episodeId
                             ?: throw RuntimeException("ID episodio anime mancante")
+                        val epInfo = EpisodeInfo(
+                            id = epId,
+                            number = job.episodeNumber ?: "1",
+                            name = job.episodeName,
+                            season = 1
+                        )
                         AnimeUnityClient.resolveAnimeEpisodeStream(
-                            episodeId = epId,
+                            animeId = job.externalId,
+                            episode = epInfo,
+                            audioLanguages = audioLanguages,
                             host = settings.animeUnityDomain,
                             videoHostOverride = settings.videoHost
                         )

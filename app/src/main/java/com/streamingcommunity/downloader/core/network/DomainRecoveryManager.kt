@@ -29,6 +29,9 @@ object DomainRecoveryManager {
     private val _pendingCandidate = MutableStateFlow<DomainCandidate?>(null)
     val pendingCandidate: StateFlow<DomainCandidate?> = _pendingCandidate.asStateFlow()
 
+    private val _lastCheckResult = MutableStateFlow<DomainCheckResult?>(null)
+    val lastCheckResult: StateFlow<DomainCheckResult?> = _lastCheckResult.asStateFlow()
+
     fun clearPending() {
         _pendingCandidate.value = null
     }
@@ -185,21 +188,29 @@ object DomainRecoveryManager {
 
         if (currentOk && !force) {
             clearPending()
-            return@withContext DomainCheckResult(
+            val res = DomainCheckResult(
                 current = trimmedCurrent,
                 currentOk = true,
-                checked = true
+                checked = true,
+                outcome = "not_needed",
+                checkedAtMs = now
             )
+            _lastCheckResult.value = res
+            return@withContext res
         }
 
         val candidates = try {
             fetchCandidates()
         } catch (e: Exception) {
-            return@withContext DomainCheckResult(
+            val res = DomainCheckResult(
                 current = trimmedCurrent,
                 currentOk = currentOk,
-                checked = true
+                checked = true,
+                outcome = "page_error",
+                checkedAtMs = now
             )
+            _lastCheckResult.value = res
+            return@withContext res
         }
 
         val rejected = mutableListOf<RejectedCandidate>()
@@ -224,26 +235,39 @@ object DomainRecoveryManager {
         }
 
         if (foundCandidate == null || foundVersion == null) {
-            return@withContext DomainCheckResult(
+            val outcome = when {
+                rejected.isNotEmpty() -> "rejected"
+                candidates.isNotEmpty() -> "only_current"
+                else -> "empty"
+            }
+            val res = DomainCheckResult(
                 current = trimmedCurrent,
                 currentOk = currentOk,
                 rejected = rejected,
-                checked = true
+                checked = true,
+                outcome = outcome,
+                checkedAtMs = now
             )
+            _lastCheckResult.value = res
+            return@withContext res
         }
 
         if (autoApply) {
             try {
                 verifyAndApplyCandidate(foundCandidate, onSaveDomain)
-                return@withContext DomainCheckResult(
+                val res = DomainCheckResult(
                     current = foundCandidate,
                     currentOk = true,
                     candidate = foundCandidate,
                     version = foundVersion,
                     applied = true,
                     rejected = rejected,
-                    checked = true
+                    checked = true,
+                    outcome = "found",
+                    checkedAtMs = now
                 )
+                _lastCheckResult.value = res
+                return@withContext res
             } catch (_: Exception) {
             }
         }
@@ -254,14 +278,53 @@ object DomainRecoveryManager {
             foundAtEpochMs = System.currentTimeMillis()
         )
 
-        DomainCheckResult(
+        val res = DomainCheckResult(
             current = trimmedCurrent,
             currentOk = currentOk,
             candidate = foundCandidate,
             version = foundVersion,
             applied = false,
             rejected = rejected,
-            checked = true
+            checked = true,
+            outcome = "found",
+            checkedAtMs = now
         )
+        _lastCheckResult.value = res
+        res
+    }
+
+    /**
+     * Human-readable summary of a domain check result, plus whether it represents
+     * an actual error (only `page_error` is shown in error color, matching upstream v2.10.1).
+     */
+    fun formatCheckSummary(res: DomainCheckResult): Pair<String, Boolean> {
+        val currentStatus = when {
+            res.current.isBlank() -> "Nessun dominio configurato"
+            res.currentOk -> "Dominio attuale (${res.current}) funzionante"
+            else -> "Dominio attuale (${res.current}) non risponde"
+        }
+
+        return when {
+            res.applied && res.candidate != null ->
+                Pair("Nuovo dominio applicato automaticamente: ${res.candidate}", false)
+            res.candidate != null ->
+                Pair("$currentStatus • Trovato nuovo dominio candidato: ${res.candidate}", false)
+            res.outcome == "not_needed" ->
+                Pair("$currentStatus.", false)
+            res.outcome == "only_current" ->
+                Pair("$currentStatus • La pagina esterna riporta solo il dominio già configurato.", false)
+            res.outcome == "rejected" -> {
+                val detail = res.rejected.joinToString("; ") { "${it.host} (${it.reason})" }
+                Pair("$currentStatus • Domini scartati: $detail", false)
+            }
+            res.outcome == "empty" ->
+                Pair("$currentStatus • La pagina esterna non riporta nessun dominio utilizzabile.", false)
+            res.outcome == "page_error" ->
+                Pair("$currentStatus • Impossibile leggere la pagina esterna dei domini.", true)
+            res.currentOk ->
+                Pair("$currentStatus.", false)
+            else ->
+                Pair("$currentStatus • Nessun nuovo dominio valido trovato.", false)
+        }
     }
 }

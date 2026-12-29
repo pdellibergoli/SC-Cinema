@@ -57,6 +57,7 @@ import coil.compose.AsyncImage
 import com.streamingcommunity.downloader.core.model.DownloadStatus
 import com.streamingcommunity.downloader.core.model.EpisodeInfo
 import com.streamingcommunity.downloader.core.model.MediaSource
+import com.streamingcommunity.downloader.core.model.MediaTitle
 import com.streamingcommunity.downloader.core.network.HttpClientProvider
 import com.streamingcommunity.downloader.data.DownloadJobEntity
 import com.streamingcommunity.downloader.data.PlaybackProgressEntity
@@ -82,7 +83,8 @@ fun TitleDetailSheet(
     onStreamEpisode: (EpisodeInfo) -> Unit,
     onDownloadEpisode: (EpisodeInfo) -> Unit,
     onDownloadWholeSeason: () -> Unit,
-    onFollowSeries: () -> Unit
+    onFollowSeries: () -> Unit,
+    onOpenRelatedTitle: (MediaTitle) -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -422,17 +424,23 @@ fun TitleDetailSheet(
                                             "In coda ($totalSeasonEps/$totalSeasonEps)"
                                         }
                                         alreadyInQueueCount > 0 -> {
-                                            if (state.title.source == MediaSource.ANIME_UNITY) {
-                                                "Scarica restanti ($remainingEpsCount)"
-                                            } else {
-                                                "Scarica S%02d (+%d)".format(state.selectedSeason, remainingEpsCount)
+                                            when {
+                                                state.title.source == MediaSource.ANIME_UNITY ->
+                                                    "Scarica restanti ($remainingEpsCount)"
+                                                state.selectedSeason == 0 ->
+                                                    "Scarica Speciali (+$remainingEpsCount)"
+                                                else ->
+                                                    "Scarica S%02d (+%d)".format(state.selectedSeason, remainingEpsCount)
                                             }
                                         }
                                         else -> {
-                                            if (state.title.source == MediaSource.ANIME_UNITY) {
-                                                "Scarica tutti ($totalSeasonEps)"
-                                            } else {
-                                                "Scarica S%02d (%d)".format(state.selectedSeason, totalSeasonEps)
+                                            when {
+                                                state.title.source == MediaSource.ANIME_UNITY ->
+                                                    "Scarica tutti ($totalSeasonEps)"
+                                                state.selectedSeason == 0 ->
+                                                    "Scarica Speciali ($totalSeasonEps)"
+                                                else ->
+                                                    "Scarica S%02d (%d)".format(state.selectedSeason, totalSeasonEps)
                                             }
                                         }
                                     }
@@ -456,7 +464,7 @@ fun TitleDetailSheet(
                                     FilterChip(
                                         selected = sNum == state.selectedSeason,
                                         onClick = { onSelectSeason(sNum) },
-                                        label = { Text("Stagione $sNum") }
+                                        label = { Text(if (sNum == 0) "Speciali" else "Stagione $sNum") }
                                     )
                                 }
                             }
@@ -536,6 +544,53 @@ fun TitleDetailSheet(
                             onStream = { onStreamEpisode(ep) },
                             onDownload = { onDownloadEpisode(ep) }
                         )
+                    }
+                }
+            }
+
+            if (state.relatedTitles.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(top = 16.dp)) {
+                        Text(
+                            text = "Correlati",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(state.relatedTitles, key = { it.id }) { rel ->
+                                val relPoster = HttpClientProvider.resolveImageUrl(rel.poster, domain)
+                                Card(
+                                    onClick = { onOpenRelatedTitle(rel) },
+                                    modifier = Modifier.width(116.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    Column {
+                                        if (relPoster != null) {
+                                            AsyncImage(
+                                                model = relPoster,
+                                                contentDescription = rel.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(156.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = rel.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -660,6 +715,22 @@ private fun EpisodeRowItem(
                             style = MaterialTheme.typography.labelSmall,
                             color = AccentCyan
                         )
+                    }
+                    if (episode.languages.isNotEmpty()) {
+                        episode.languages.forEach { lang ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(5.dp)
+                            ) {
+                                Text(
+                                    text = lang.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                     if (isWatched) {
                         Surface(

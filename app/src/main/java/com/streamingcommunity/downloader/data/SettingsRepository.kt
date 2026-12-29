@@ -35,7 +35,12 @@ class SettingsRepository(private val context: Context) {
         private val KEY_GITHUB_TOKEN = stringPreferencesKey("github_token")
         private val KEY_OUTPUT_CONTAINER = stringPreferencesKey("output_container")
         private val KEY_SUBTITLE_MODE = stringPreferencesKey("subtitle_mode")
+        private val KEY_DEFAULT_AUDIO_LANGS = stringPreferencesKey("default_audio_languages")
+        private val KEY_DEFAULT_SUBTITLE_LANGS = stringPreferencesKey("default_subtitle_languages")
         private val KEY_NAMING_TEMPLATES = stringPreferencesKey("naming_templates_json")
+
+        private const val DEFAULT_ANIMEUNITY_HOST = "animeunity.cx"
+        private val LEGACY_ANIMEUNITY_HOSTS = setOf("www.animeunity.co", "animeunity.co")
     }
 
     @Volatile
@@ -54,10 +59,31 @@ class SettingsRepository(private val context: Context) {
             }
         }.orEmpty()
 
+        val rawAuHost = prefs[KEY_ANIMEUNITY_DOMAIN]?.trim().orEmpty()
+        val effectiveAuHost = when {
+            rawAuHost.isBlank() -> DEFAULT_ANIMEUNITY_HOST
+            rawAuHost.lowercase() in LEGACY_ANIMEUNITY_HOSTS -> DEFAULT_ANIMEUNITY_HOST
+            else -> rawAuHost
+        }
+
+        val defaultAudio = prefs[KEY_DEFAULT_AUDIO_LANGS]
+            ?.split(",")
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf("ita")
+
+        val defaultSubs = prefs[KEY_DEFAULT_SUBTITLE_LANGS]
+            ?.split(",")
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?: emptyList()
+
         AppSettings(
             domain = domain,
-            animeUnityDomain = prefs[KEY_ANIMEUNITY_DOMAIN]?.trim()?.ifBlank { "www.animeunity.co" }
-                ?: "www.animeunity.co",
+            animeUnityDomain = effectiveAuHost,
             videoHost = prefs[KEY_VIDEO_HOST]?.trim().orEmpty(),
             maxConcurrentDownloads = (prefs[KEY_MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 5),
             maxSegmentWorkers = (prefs[KEY_MAX_SEGMENT_WORKERS] ?: 12).coerceIn(2, 32),
@@ -71,6 +97,8 @@ class SettingsRepository(private val context: Context) {
                 ?.takeIf { it in listOf("mp4", "mkv") } ?: "mp4",
             subtitleMode = prefs[KEY_SUBTITLE_MODE]?.lowercase()
                 ?.takeIf { it in listOf("embed", "external") } ?: "embed",
+            defaultAudioLanguages = defaultAudio,
+            defaultSubtitleLanguages = defaultSubs,
             namingTemplates = AppSettings.DEFAULT_NAMING_TEMPLATES + storedTemplates
         )
     }
@@ -87,7 +115,7 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateAnimeUnityDomain(domain: String) {
         context.dataStore.edit { prefs ->
-            prefs[KEY_ANIMEUNITY_DOMAIN] = domain.trim().ifEmpty { "www.animeunity.co" }
+            prefs[KEY_ANIMEUNITY_DOMAIN] = domain.trim().ifEmpty { DEFAULT_ANIMEUNITY_HOST }
         }
     }
 
@@ -109,7 +137,7 @@ class SettingsRepository(private val context: Context) {
         currentDomainSnapshot = updated.domain
         context.dataStore.edit { prefs ->
             prefs[KEY_DOMAIN] = updated.domain.trim()
-            prefs[KEY_ANIMEUNITY_DOMAIN] = updated.animeUnityDomain.trim().ifEmpty { "www.animeunity.co" }
+            prefs[KEY_ANIMEUNITY_DOMAIN] = updated.animeUnityDomain.trim().ifEmpty { DEFAULT_ANIMEUNITY_HOST }
             prefs[KEY_VIDEO_HOST] = updated.videoHost.trim()
             prefs[KEY_MAX_CONCURRENT_DOWNLOADS] = updated.maxConcurrentDownloads.coerceIn(1, 5)
             prefs[KEY_MAX_SEGMENT_WORKERS] = updated.maxSegmentWorkers.coerceIn(2, 32)
@@ -121,6 +149,17 @@ class SettingsRepository(private val context: Context) {
             prefs[KEY_GITHUB_TOKEN] = updated.githubToken.trim()
             prefs[KEY_OUTPUT_CONTAINER] = updated.outputContainer
             prefs[KEY_SUBTITLE_MODE] = updated.subtitleMode
+            prefs[KEY_DEFAULT_AUDIO_LANGS] = updated.defaultAudioLanguages
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .ifEmpty { listOf("ita") }
+                .joinToString(",")
+            prefs[KEY_DEFAULT_SUBTITLE_LANGS] = updated.defaultSubtitleLanguages
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(",")
             prefs[KEY_NAMING_TEMPLATES] = json.encodeToString(updated.namingTemplates)
         }
     }

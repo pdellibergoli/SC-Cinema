@@ -31,6 +31,7 @@ data class MediaTitle(
     val backdrop: String? = null,
     val plot: String? = null,
     val genres: List<String> = emptyList(),
+    val languages: List<String> = emptyList(),
     val dubbed: Boolean = false,
     val studio: String = "",
     val status: String = "",
@@ -93,6 +94,13 @@ data class TitleMetadata(
 }
 
 @Serializable
+data class AnimeVideoVariant(
+    val id: Long,
+    val language: String,
+    val runtime: Int? = null
+)
+
+@Serializable
 data class EpisodeInfo(
     val id: Long,
     val number: String,
@@ -100,7 +108,11 @@ data class EpisodeInfo(
     val plot: String? = null,
     val duration: Int? = null,
     val still: String? = null,
-    val season: Int = 1
+    val season: Int = 1,
+    val seq: Int? = null,
+    val isFiller: Boolean = false,
+    val videos: List<AnimeVideoVariant> = emptyList(),
+    val languages: List<String> = emptyList()
 )
 
 @Serializable
@@ -151,7 +163,9 @@ data class DomainCheckResult(
     val version: String? = null,
     val applied: Boolean = false,
     val rejected: List<RejectedCandidate> = emptyList(),
-    val checked: Boolean = false
+    val checked: Boolean = false,
+    val outcome: String? = null, // "not_needed", "found", "rejected", "only_current", "empty", "page_error"
+    val checkedAtMs: Long = System.currentTimeMillis()
 )
 
 @Serializable
@@ -170,7 +184,7 @@ data class AppUpdateInfo(
 @Serializable
 data class AppSettings(
     val domain: String = "",
-    val animeUnityDomain: String = "www.animeunity.co",
+    val animeUnityDomain: String = "animeunity.cx",
     val videoHost: String = "",
     val maxConcurrentDownloads: Int = 2,
     val maxSegmentWorkers: Int = 12,
@@ -182,6 +196,8 @@ data class AppSettings(
     val githubToken: String = "",
     val outputContainer: String = "mp4", // "mp4" or "mkv"
     val subtitleMode: String = "embed", // "embed" or "external"
+    val defaultAudioLanguages: List<String> = listOf("ita"),
+    val defaultSubtitleLanguages: List<String> = emptyList(),
     val namingTemplates: Map<String, String> = DEFAULT_NAMING_TEMPLATES
 ) {
     companion object {

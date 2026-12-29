@@ -255,4 +255,95 @@ class CoreLogicTest {
         assertTrue(rewrittenVariant.contains("URI=\"http://127.0.0.1:45678/enc.key?u="))
         assertTrue(rewrittenVariant.contains("\nhttp://127.0.0.1:45678/segment.ts?u="))
     }
+
+    @Test
+    fun testAnimeUnityV29NormalizationAndHiddenDubEpisodes() {
+        val v29AnimeJson = Json.parseToJsonElement(
+            """
+            {
+              "id": 99,
+              "title": "Vinland Saga",
+              "slug": "vinland-saga",
+              "type": "tv",
+              "year": 2019,
+              "images": {
+                "poster": "https://cdn.animeunity.cx/vinland-poster.jpg",
+                "banner": "https://cdn.animeunity.cx/vinland-banner.jpg"
+              },
+              "variants": [
+                {"language": "jpn", "episodes_count": 24},
+                {"language": "ita", "episodes_count": 24}
+              ],
+              "genres": [{"name": "Azione"}, {"name": "Avventura"}],
+              "studios": [{"name": "Wit Studio"}],
+              "default_status": "completed"
+            }
+            """.trimIndent()
+        ).jsonObject
+
+        val norm = AnimeUnityClient.normalizeTitle(v29AnimeJson)
+        assertNotNull(norm)
+        assertEquals("99-vinland-saga", norm!!.id)
+        assertEquals("Vinland Saga", norm.name)
+        assertEquals(listOf("jpn", "ita"), norm.languages)
+        assertTrue(norm.dubbed)
+        assertEquals(24, norm.episodesCount)
+        assertEquals("https://cdn.animeunity.cx/vinland-poster.jpg", norm.poster)
+        assertEquals("Terminato", norm.status)
+
+        val epJson = Json.parseToJsonElement(
+            """
+            {
+              "id": 5001,
+              "number": "1",
+              "seq_number_start": 1,
+              "videos": [
+                {"id": 1001, "language": "jpn", "is_hidden": false, "runtime": 1440},
+                {"id": 1002, "language": "ita", "is_hidden": true, "runtime": 1440}
+              ]
+            }
+            """.trimIndent()
+        ).jsonObject
+
+        val ep = AnimeUnityClient.parseEpisodeObject(epJson)
+        assertNotNull(ep)
+        assertEquals(listOf("jpn", "ita"), ep!!.languages)
+        assertEquals(1002L, AnimeUnityClient.pickVideo(ep, listOf("ita")).id)
+        assertEquals(1001L, AnimeUnityClient.pickVideo(ep, listOf("jpn")).id)
+        assertTrue(AnimeUnityClient.offers(ep, listOf("ita")))
+    }
+
+    @Test
+    fun testSeasonZeroSpecialsSupport() {
+        val props = Json.parseToJsonElement(
+            """{"seasons": [{"number": 2}, {"number": 0}, {"number": 1}]}"""
+        ).jsonObject
+        assertEquals(listOf(0, 1, 2), StreamingCommunityClient.extractSeasonNumbers(props))
+
+        val specialPath = NamingEngine.episodePath("/storage/Download", "Doctor Who", 0, "1", "2005")
+        assertEquals("/storage/Download/Series/Doctor Who (2005)/Season 00/Doctor Who S00E01.mp4", specialPath)
+    }
+
+    @Test
+    fun testDomainRecoveryOutcomeFormatting() {
+        val onlyCur = com.streamingcommunity.downloader.core.model.DomainCheckResult(
+            current = "streamingcommunity.prof",
+            currentOk = true,
+            checked = true,
+            outcome = "only_current"
+        )
+        val (msg1, err1) = DomainRecoveryManager.formatCheckSummary(onlyCur)
+        assertFalse(err1)
+        assertTrue(msg1.contains("già configurato"))
+
+        val pageErr = com.streamingcommunity.downloader.core.model.DomainCheckResult(
+            current = "streamingcommunity.prof",
+            currentOk = false,
+            checked = true,
+            outcome = "page_error"
+        )
+        val (msg2, err2) = DomainRecoveryManager.formatCheckSummary(pageErr)
+        assertTrue(err2)
+        assertTrue(msg2.contains("Impossibile leggere"))
+    }
 }
